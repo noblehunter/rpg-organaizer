@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${DB_NAME:-rpg_organizer}
+      POSTGRES_USER: ${DB_USER:-rpg_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      TZ: ${TZ:-Europe/Moscow}
+
+    ports:
+      - "${DB_PORT:-5433}:5432"
+
+    volumes:
+      - rpg_organizer_postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U ${DB_USER:-rpg_user} -d ${DB_NAME:-rpg_organizer}
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  rpg_organizer_postgres_data:
+    external: true
+    name: rpg-organaiser_postgres_data
