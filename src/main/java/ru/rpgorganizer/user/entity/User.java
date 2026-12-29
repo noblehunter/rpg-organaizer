@@ -58,6 +58,10 @@ public class User {
     protected User() {
     }
 
+    public static User create() {
+    return new User();
+    }
+
     public Long getId() {
         return id;
     }
