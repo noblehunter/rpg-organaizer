@@ -4,6 +4,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import ru.rpgorganizer.auth.dto.LoginRequest;
 import ru.rpgorganizer.auth.dto.RegisterRequest;
 import ru.rpgorganizer.user.entity.User;
 import ru.rpgorganizer.user.repository.UserRepository;
@@ -55,11 +56,29 @@ public class AuthService {
 
         user.setFirstName(request.firstName());
         user.setLastName(request.lastName());
-
         user.setActive(true);
 
         return userRepository.save(user);
     }
+
+    @Transactional(readOnly = true)
+    public User login(LoginRequest request) {
+
+        String email = request.email()
+                .trim()
+                .toLowerCase(Locale.ROOT);
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(InvalidCredentialsException::new);
+
+        if (!Boolean.TRUE.equals(user.getActive())
+                || !passwordEncoder.matches(
+                        request.password(),
+                        user.getPasswordHash()
+                )) {
+            throw new InvalidCredentialsException();
+        }
+
+        return user;
+    }
 }
-
-

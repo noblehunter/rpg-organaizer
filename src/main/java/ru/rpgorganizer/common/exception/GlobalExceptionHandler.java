@@ -7,6 +7,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import ru.rpgorganizer.auth.service.InvalidCredentialsException;
+
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.Map;
@@ -14,10 +16,18 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(InvalidCredentialsException.class)
+    public ResponseEntity<ApiError> handleInvalidCredentials(
+            InvalidCredentialsException exception) {
+        return buildResponse(
+                HttpStatus.UNAUTHORIZED,
+                exception.getMessage()
+        );
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiError> handleIllegalArgument(
-            IllegalArgumentException exception
-    ) {
+            IllegalArgumentException exception) {
         return buildResponse(
                 HttpStatus.CONFLICT,
                 exception.getMessage()
@@ -26,33 +36,30 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> handleValidation(
-            MethodArgumentNotValidException exception
-    ) {
+            MethodArgumentNotValidException exception) {
+
         Map<String, String> errors = new HashMap<>();
 
-        exception.getBindingResult()
-                .getFieldErrors()
-                .forEach(error ->
-                        errors.put(
-                                error.getField(),
-                                error.getDefaultMessage()
-                        )
-                );
+        exception.getBindingResult().getFieldErrors().forEach(error ->
+                errors.put(
+                        error.getField(),
+                        error.getDefaultMessage()
+                )
+        );
 
-        return ResponseEntity
-                .badRequest()
-                .body(new ApiError(
+        return ResponseEntity.badRequest().body(
+                new ApiError(
                         400,
                         "Ошибка проверки данных",
                         OffsetDateTime.now(),
                         errors
-                ));
+                )
+        );
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiError> handleDataIntegrity(
-            DataIntegrityViolationException exception
-    ) {
+            DataIntegrityViolationException exception) {
         return buildResponse(
                 HttpStatus.CONFLICT,
                 "Нарушено ограничение целостности данных"
@@ -61,16 +68,16 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<ApiError> buildResponse(
             HttpStatus status,
-            String message
-    ) {
-        return ResponseEntity
-                .status(status)
-                .body(new ApiError(
+            String message) {
+
+        return ResponseEntity.status(status).body(
+                new ApiError(
                         status.value(),
                         message,
                         OffsetDateTime.now(),
                         Map.of()
-                ));
+                )
+        );
     }
 
     public record ApiError(
@@ -78,6 +85,5 @@ public class GlobalExceptionHandler {
             String message,
             OffsetDateTime timestamp,
             Map<String, String> errors
-    ) {
-    }
+    ) {}
 }
