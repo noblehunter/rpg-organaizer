@@ -1,0 +1,266 @@
+package ru.rpgorganizer.auth;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.util.Base64;
+import java.util.UUID;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Testcontainers
+class AuthIntegrationTest {
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer<?> postgres =
+            new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        registry.add(
+                "app.jwt.secret",
+                () -> Base64.getEncoder().encodeToString(new byte[64])
+        );
+
+        registry.add("app.jwt.expiration-ms", () -> "900000");
+
+        // Резервное значение для placeholder в application.yml.
+        // Подключение к БД обеспечивает ServiceConnection.
+        registry.add(
+                "SPRING_DATASOURCE_PASSWORD",
+                () -> "test-only-placeholder"
+        );
+    }
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    private TestUser createTestUser() {
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+
+        return new TestUser(
+                "it_" + suffix + "@example.com",
+                "it_" + suffix,
+                "TestPassword123!"
+        );
+    }
+
+    private void registerUser(TestUser user) throws Exception {
+        String request = objectMapper.writeValueAsString(
+                new RegisterRequestBody(
+                        user.email(),
+                        user.username(),
+                        user.password(),
+                        "Integration",
+                        "Tester"
+                )
+        );
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isCreated());
+    }
+
+    private String loginUser(TestUser user) throws Exception {
+        String request = objectMapper.writeValueAsString(
+                new LoginRequestBody(
+                        user.email(),
+                        user.password()
+                )
+        );
+
+        String response = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.expiresIn").value(900000))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        JsonNode json = objectMapper.readTree(response);
+        return json.get("token").asText();
+    }
+
+    @Test
+    void registrationShouldReturnCreatedUser() throws Exception {
+        TestUser user = createTestUser();
+
+        String request = objectMapper.writeValueAsString(
+                new RegisterRequestBody(
+                        user.email(),
+                        user.username(),
+                        user.password(),
+                        "Integration",
+                        "Tester"
+                )
+        );
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").isNumber())
+                .andExpect(jsonPath("$.email").value(user.email()))
+                .andExpect(jsonPath("$.username").value(user.username()))
+                .andExpect(jsonPath("$.token").doesNotExist());
+    }
+
+    @Test
+    void loginShouldReturnJwtToken() throws Exception {
+        TestUser user = createTestUser();
+        registerUser(user);
+
+        loginUser(user);
+    }
+
+    @Test
+    void authenticatedUserShouldAccessCurrentUserEndpoint()
+            throws Exception {
+
+        TestUser user = createTestUser();
+        registerUser(user);
+
+        String token = loginUser(user);
+
+        mockMvc.perform(get("/api/users/me")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(user.email()))
+                .andExpect(jsonPath("$.username").value(user.username()));
+    }
+
+    @Test
+    void unauthenticatedUserShouldNotAccessCurrentUserEndpoint()
+            throws Exception {
+
+        mockMvc.perform(get("/api/users/me"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void invalidJwtShouldBeRejected() throws Exception {
+
+        mockMvc.perform(get("/api/users/me")
+                        .header("Authorization", "Bearer invalid-token"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void registrationShouldRejectInvalidEmail() throws Exception {
+
+        String request = """
+                {
+                    "email": "invalid-email",
+                    "username": "valid_user",
+                    "password": "TestPassword123!",
+                    "firstName": "Test",
+                    "lastName": "User"
+                }
+                """;
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void registrationShouldRejectDuplicateEmail() throws Exception {
+        TestUser user = createTestUser();
+        registerUser(user);
+
+        String request = objectMapper.writeValueAsString(
+                new RegisterRequestBody(
+                        user.email(),
+                        "another_" + user.username(),
+                        user.password(),
+                        "Another",
+                        "User"
+                )
+        );
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void loginShouldRejectIncorrectPassword() throws Exception {
+        TestUser user = createTestUser();
+        registerUser(user);
+
+        String request = objectMapper.writeValueAsString(
+                new LoginRequestBody(
+                        user.email(),
+                        "WrongPassword123!"
+                )
+        );
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void loginShouldRejectUnknownEmail() throws Exception {
+
+        String request = objectMapper.writeValueAsString(
+                new LoginRequestBody(
+                        "unknown_" + UUID.randomUUID() + "@example.com",
+                        "TestPassword123!"
+                )
+        );
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private record TestUser(
+            String email,
+            String username,
+            String password
+    ) {}
+
+    private record RegisterRequestBody(
+            String email,
+            String username,
+            String password,
+            String firstName,
+            String lastName
+    ) {}
+
+    private record LoginRequestBody(
+            String email,
+            String password
+    ) {}
+}
+

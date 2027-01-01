@@ -1,3 +1,4 @@
+
 package ru.rpgorganizer.auth.service;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
